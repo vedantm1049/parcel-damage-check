@@ -1,0 +1,328 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowImage",
+      "name": "image"
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_core/sam3@v3",
+      "name": "sam3",
+      "images": "$inputs.image",
+      "model_id": "sam3/sam3_final",
+      "class_names": [
+        "cardboard box",
+        "parcel"
+      ],
+      "output_format": "polygons"
+    },
+    {
+      "type": "roboflow_core/detections_transformation@v1",
+      "name": "detections_transformation",
+      "predictions": "$steps.sam3.predictions",
+      "operations": [
+        {
+          "type": "SortDetections",
+          "mode": "size",
+          "ascending": false
+        },
+        {
+          "type": "DetectionsSelection",
+          "mode": "first"
+        }
+      ]
+    },
+    {
+      "type": "roboflow_core/google_gemini@v8",
+      "name": "google_gemini",
+      "images": "$inputs.image",
+      "model_version": "gemini-3.6-flash",
+      "task_type": "unconstrained",
+      "thinking_level": "low",
+      "max_tokens": 1500,
+      "prompt": "You are inspecting a single parcel photographed by a courier before locker drop-off. Assess only the largest visible parcel/cardboard box, not other objects. Respond with ONLY valid JSON, no markdown and no additional keys, in this exact shape: {\"parcel_visible\":true,\"damaged\":false,\"damage_types\":[],\"reason\":\"one short sentence\"}. Use JSON booleans (not strings). parcel_visible is true only if a parcel is clearly visible enough to inspect. damaged is true if an accept-without-flag decision would be unsafe: visible tears, holes, crushed corners, significant dents, water damage/wetness, open package, or broken/open seals. Minor superficial scuffs or ordinary creases do NOT count. Do not infer damage from unseen sides; when the parcel or important surfaces cannot be judged, set parcel_visible false and explain briefly. damage_types is a list of concise terms from tear, crush, dent, wet, open, hole, broken_seal; empty if no qualifying damage is visible. If no parcel is visible, set parcel_visible false, damaged false, damage_types [], and state why. Keep reason to one short sentence."
+    },
+    {
+      "type": "roboflow_core/json_parser@v1",
+      "name": "json_parser",
+      "raw_json": "$steps.first_non_empty_or_default.output",
+      "expected_fields": [
+        "parcel_visible",
+        "damaged",
+        "damage_types",
+        "reason"
+      ]
+    },
+    {
+      "type": "roboflow_core/expression@v1",
+      "name": "expression",
+      "data": {
+        "detections": "$steps.detections_transformation.predictions",
+        "parse_error": "$steps.json_parser.error_status",
+        "visible": "$steps.json_parser.parcel_visible",
+        "damaged": "$steps.json_parser.damaged"
+      },
+      "data_operations": {
+        "detections": [
+          {
+            "type": "SequenceLength"
+          }
+        ]
+      },
+      "switch": {
+        "type": "CasesDefinition",
+        "cases": [
+          {
+            "type": "CaseDefinition",
+            "condition": {
+              "type": "StatementGroup",
+              "operator": "or",
+              "statements": [
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "detections"
+                  },
+                  "comparator": {
+                    "type": "(Number) =="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": 0
+                  }
+                },
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "parse_error"
+                  },
+                  "comparator": {
+                    "type": "=="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": true
+                  }
+                },
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "visible"
+                  },
+                  "comparator": {
+                    "type": "!="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": true
+                  }
+                },
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "damaged"
+                  },
+                  "comparator": {
+                    "type": "!="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": false
+                  }
+                }
+              ]
+            },
+            "result": {
+              "type": "StaticCaseResult",
+              "value": "reject"
+            }
+          }
+        ],
+        "default": {
+          "type": "StaticCaseResult",
+          "value": "accept"
+        }
+      }
+    },
+    {
+      "type": "roboflow_core/expression@v1",
+      "name": "expression_damaged",
+      "data": {
+        "damaged": "$steps.json_parser.damaged"
+      },
+      "switch": {
+        "type": "CasesDefinition",
+        "cases": [
+          {
+            "type": "CaseDefinition",
+            "condition": {
+              "type": "StatementGroup",
+              "statements": [
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "damaged"
+                  },
+                  "comparator": {
+                    "type": "=="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": true
+                  }
+                }
+              ]
+            },
+            "result": {
+              "type": "StaticCaseResult",
+              "value": true
+            }
+          }
+        ],
+        "default": {
+          "type": "StaticCaseResult",
+          "value": false
+        }
+      }
+    },
+    {
+      "type": "roboflow_core/expression@v1",
+      "name": "expression_types",
+      "data": {
+        "types": "$steps.json_parser.damage_types",
+        "error": "$steps.json_parser.error_status"
+      },
+      "switch": {
+        "type": "CasesDefinition",
+        "cases": [
+          {
+            "type": "CaseDefinition",
+            "condition": {
+              "type": "StatementGroup",
+              "statements": [
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "error"
+                  },
+                  "comparator": {
+                    "type": "=="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": true
+                  }
+                }
+              ]
+            },
+            "result": {
+              "type": "StaticCaseResult",
+              "value": []
+            }
+          }
+        ],
+        "default": {
+          "type": "DynamicCaseResult",
+          "parameter_name": "types"
+        }
+      }
+    },
+    {
+      "type": "roboflow_core/expression@v1",
+      "name": "expression_reason",
+      "data": {
+        "reason": "$steps.json_parser.reason",
+        "error": "$steps.json_parser.error_status"
+      },
+      "switch": {
+        "type": "CasesDefinition",
+        "cases": [
+          {
+            "type": "CaseDefinition",
+            "condition": {
+              "type": "StatementGroup",
+              "statements": [
+                {
+                  "type": "BinaryStatement",
+                  "left_operand": {
+                    "type": "DynamicOperand",
+                    "operand_name": "error"
+                  },
+                  "comparator": {
+                    "type": "=="
+                  },
+                  "right_operand": {
+                    "type": "StaticOperand",
+                    "value": true
+                  }
+                }
+              ]
+            },
+            "result": {
+              "type": "StaticCaseResult",
+              "value": "Could not verify parcel condition from the model response."
+            }
+          }
+        ],
+        "default": {
+          "type": "DynamicCaseResult",
+          "parameter_name": "reason"
+        }
+      }
+    },
+    {
+      "type": "roboflow_core/bounding_box_visualization@v1",
+      "name": "bounding_box_visualization",
+      "image": "$inputs.image",
+      "predictions": "$steps.detections_transformation.predictions",
+      "color_palette": "CUSTOM",
+      "custom_colors": [
+        "#8A4BFF"
+      ],
+      "thickness": 3
+    },
+    {
+      "type": "roboflow_core/first_non_empty_or_default@v1",
+      "name": "first_non_empty_or_default",
+      "data": [
+        "$steps.google_gemini.output"
+      ],
+      "default": "{\"parcel_visible\":false,\"damaged\":false,\"damage_types\":[],\"reason\":\"Could not verify parcel condition from the model response.\"}"
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "decision",
+      "selector": "$steps.expression.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "damaged",
+      "selector": "$steps.expression_damaged.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "damage_types",
+      "selector": "$steps.expression_types.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "reason",
+      "selector": "$steps.expression_reason.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "annotated_image",
+      "selector": "$steps.bounding_box_visualization.image"
+    }
+  ]
+}

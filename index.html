@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parcel damage check</title>
+<style>
+  :root { --ink:#1d1d1f; --muted:#6b6b70; --line:#e3e3e6; --ok:#1f7a4d; --bad:#b3261e; --bg:#fafaf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:760px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:28px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:44px 0 10px; }
+  p { margin:0 0 12px; }
+  .muted { color:var(--muted); font-size:14px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; }
+  label { display:block; font-size:14px; font-weight:600; margin:12px 0 4px; }
+  input[type=password], input[type=text] { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  input[type=file] { display:block; font:inherit; }
+  button { display:block; margin-top:14px; padding:10px 18px; border:0; border-radius:6px; background:var(--ink); color:#fff; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  #verdict { margin-top:18px; display:none; }
+  .pill { display:inline-block; padding:3px 12px; border-radius:99px; font-weight:700; color:#fff; }
+  .accept { background:var(--ok); } .reject { background:var(--bad); }
+  #annotated { max-width:100%; margin-top:12px; border-radius:8px; border:1px solid var(--line); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .stat b { display:block; font-size:24px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; background:#fff; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:13px; color:var(--muted); font-weight:600; }
+  tr.wrong td { background:#fff4f2; }
+  .filters button { margin:0 6px 10px 0; padding:5px 12px; background:#fff; color:var(--ink); border:1px solid var(--line); }
+  .filters button.on { background:var(--ink); color:#fff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Parcel damage check</h1>
+  <p class="muted">A courier photographs a parcel before it goes into a locker. A Roboflow Workflow finds the box (SAM 3) and asks a vision-language model (Gemini 3.6 Flash) whether it is damaged. Damaged or unclear means reject.</p>
+
+  <h2>Try a photo</h2>
+  <div class="card">
+    <p class="muted">Running the Workflow uses Roboflow credits, so it needs an API key for the workspace that holds it. The key is only used for this request and is not saved anywhere.</p>
+    <label for="key">Roboflow API key</label>
+    <input id="key" type="password" autocomplete="off" placeholder="paste key">
+    <label for="file">Parcel photo (JPG or PNG)</label>
+    <input id="file" type="file" accept="image/jpeg,image/png,image/webp">
+    <button id="run" disabled>Check parcel</button>
+    <div id="verdict">
+      <p><span id="pill" class="pill"></span> <span id="types" class="muted"></span></p>
+      <p id="reason"></p>
+      <img id="annotated" alt="Photo with the detected parcel outlined">
+    </div>
+    <p id="err" class="muted" style="color:var(--bad)"></p>
+  </div>
+
+  <h2>How it did on the test set</h2>
+  <p class="muted">85 photos, one per box, labels checked by hand. Details and limits are in the README.</p>
+  <div class="stats" id="stats"></div>
+
+  <h2>Every result</h2>
+  <div class="filters">
+    <button data-f="all" class="on">All</button><button data-f="wrong">Wrong</button><button data-f="damaged">Damaged</button><button data-f="undamaged">Intact</button>
+  </div>
+  <table>
+    <thead><tr><th>File</th><th>Label</th><th>Decision</th><th>Reason given</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="4" class="muted">Loading eval/results.csv ...</td></tr></tbody>
+  </table>
+</main>
+
+<script>
+const ENDPOINT = "https://serverless.roboflow.com/vedants-workspace-ikit9/workflows/parcel-damage-check-1797597039838";
+const $ = id => document.getElementById(id);
+const ready = () => { $("run").disabled = !($("key").value.trim() && $("file").files[0]); };
+$("key").addEventListener("input", ready);
+$("file").addEventListener("change", ready);
+
+// Shrink to 1280px on the long side and re-encode as JPEG before sending.
+function toJpegBase64(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", 0.9).split(",")[1]);
+    };
+    img.onerror = () => reject(new Error("This browser could not open that file. Try a JPG."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+$("run").addEventListener("click", async () => {
+  $("err").textContent = ""; $("verdict").style.display = "none";
+  $("run").disabled = true; $("run").textContent = "Checking...";
+  try {
+    const value = await toJpegBase64($("file").files[0]);
+    const res = await fetch(ENDPOINT, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: $("key").value.trim(), inputs: { image: { type: "base64", value } } })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || ("Request failed: " + res.status));
+    const out = data.outputs[0];
+    $("pill").textContent = out.decision.toUpperCase();
+    $("pill").className = "pill " + out.decision;
+    $("types").textContent = (out.damage_types || []).join(", ");
+    $("reason").textContent = out.reason;
+    const ann = out.annotated_image;
+    const b64 = typeof ann === "string" ? ann : (ann && ann.value);
+    if (b64) $("annotated").src = "data:image/jpeg;base64," + b64;
+    $("verdict").style.display = "block";
+  } catch (e) {
+    $("err").textContent = e.message;
+  } finally {
+    $("run").textContent = "Check parcel"; ready();
+  }
+});
+
+// Results table from eval/results.csv (works when served, for example on GitHub Pages).
+function parseCSV(text) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i+1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cur); cur = ""; }
+    else if (ch === "\n") { row.push(cur); rows.push(row); row = []; cur = ""; }
+    else if (ch !== "\r") cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  const head = rows.shift();
+  return rows.filter(r => r.length === head.length).map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+}
+
+let all = [];
+function render(f) {
+  const isWrong = r => r.reviewed_label !== "excluded" && ((r.reviewed_label === "damaged") !== (r.decision === "reject"));
+  const shown = all.filter(r => f === "all" || (f === "wrong" ? isWrong(r) : r.reviewed_label === f));
+  $("rows").innerHTML = shown.map(r => `<tr class="${isWrong(r) ? "wrong" : ""}"><td>${r.filename}</td><td>${r.reviewed_label}</td><td>${r.decision}</td><td>${r.reason}</td></tr>`).join("")
+    || '<tr><td colspan="4" class="muted">None</td></tr>';
+}
+document.querySelectorAll(".filters button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".filters button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); render(b.dataset.f);
+}));
+
+fetch("eval/results.csv").then(r => r.text()).then(t => {
+  all = parseCSV(t);
+  const s = all.filter(r => r.reviewed_label !== "excluded");
+  const dmg = s.filter(r => r.reviewed_label === "damaged"), ok = s.filter(r => r.reviewed_label === "undamaged");
+  const caught = dmg.filter(r => r.decision === "reject").length, acc = ok.filter(r => r.decision === "accept").length;
+  $("stats").innerHTML = [
+    [`${caught + acc} / ${s.length}`, "correct overall"],
+    [`${caught} / ${dmg.length}`, "damaged boxes caught"],
+    [`${acc} / ${ok.length}`, "intact boxes accepted"],
+    [`${all.length - s.length}`, "photos it could not read"]
+  ].map(([n, l]) => `<div class="stat"><b>${n}</b><span class="muted">${l}</span></div>`).join("");
+  render("all");
+}).catch(() => { $("rows").innerHTML = '<tr><td colspan="4" class="muted">Open this page through GitHub Pages or a local server to load the results.</td></tr>'; });
+</script>
+</body>
+</html>
