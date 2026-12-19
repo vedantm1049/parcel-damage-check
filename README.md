@@ -2,6 +2,8 @@
 
 I built this for my application to Roboflow. It looks at a photo of a parcel before a courier puts it into a locker and says accept or reject.
 
+Results page: https://vedantm1049.github.io/parcel-damage-check/
+
 ## Why lockers
 
 At noon (one of the largest e-commerce groups in the Middle East) I launched noon Collect, a parcel locker network. It grew to 400+ lockers and about 40,000 orders a month across the UAE, Saudi Arabia and Egypt.
