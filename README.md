@@ -2,9 +2,7 @@
 
 I built this for my application to Roboflow. It looks at a photo of a parcel before a courier puts it into a locker and says accept or reject.
 
-Try it on your own photo: [open the shared Workflow on Roboflow](https://app.roboflow.com/workflows/embed/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ3b3JrZmxvd0lkIjoiSktDc3N3MXNraGZFb1pvUTFPQUciLCJ3b3Jrc3BhY2VJZCI6InhTcG5XVFlwV2lmaHpPaGY3eFRqSHh5NTIyeDIiLCJ1c2VySWQiOiJ4U3BuV1RZcFdpZmh6T2hmN3hUakh4eTUyMngyIiwiaWF0IjoxNzk3NjY2NDkyfQ.0brGYCoNyCypxNJUFFNJHBSRRyAbhVn-DBPhhVNVVZ4)
-
-Results page: https://vedantm1049.github.io/parcel-damage-check/
+Try it on your own photo: https://vedantm1049.github.io/parcel-damage-check/
 
 ## Why lockers
 
@@ -20,7 +18,7 @@ It is a Roboflow Workflow with three steps:
 2. Gemini 3.6 Flash looks at the photo and answers in a fixed format: is a parcel visible, is it damaged, what kind of damage (tear, crush, dent, wet, open, hole), and one line on why.
 3. A simple rule turns that into a decision. Reject if it is damaged, if no box was found, or if the answer cannot be read. Accept otherwise.
 
-Nothing is trained. The Workflow spec is in `workflow/`. The shared Workflow link above lets you run it on your own photo. `index.html` is the results page.
+Nothing is trained. The Workflow spec is in `workflow/`. The page linked above lets you upload a photo and see the decision, and it lists every test result. The page sends the photo to a small Netlify function (`netlify/functions/check.mjs`) that holds the Roboflow key, so the key is never in the browser.
 
 ## The data was most of the work
 
@@ -78,7 +76,8 @@ Speed was about 3 seconds per photo in my test calls. For cost, Roboflow's estim
 ## Files
 
 - `workflow/parcel-damage-check.json`: the Roboflow Workflow spec
-- `index.html`: results page, with every test result and a link to the shared Workflow
+- `index.html`: upload page and every test result
+- `netlify/functions/check.mjs`: runs the Workflow with the Roboflow key kept on the server
 - `eval/testset.csv`: the 88 test photos, source and labels
 - `eval/results.csv`: decision and reason for each photo
 - `eval/score.py`: recomputes the numbers above (`python eval/score.py`)
